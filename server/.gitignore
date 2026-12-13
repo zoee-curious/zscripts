@@ -1,0 +1,20 @@
+# build output (cf build / vite)
+dist/
+
+# dev state (miniflare: local R2/KV/D1 cache, generated worker types)
+.cloudflare/
+
+# deps
+node_modules/
+
+# env (ownership values + API_KEY; .dev.vars is a symlink to .env —
+# see .env.example; both must never be committed)
+.env
+.dev.vars
+
+# logs (runtime artifacts, not used by any current tool yet)
+*.log
+npm-debug.log*
+
+# misc
+.DS_Store
