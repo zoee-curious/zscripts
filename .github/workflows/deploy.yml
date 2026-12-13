@@ -1,0 +1,175 @@
+name: deploy
+
+# Verifies everything first (server typecheck + route tests + shellcheck on
+# the toolkit), then deploys the worker with `cf deploy`, waits until the
+# fresh worker version is actually serving (a deploy does not go live
+# instantly), and pushes the scripts under scripts/ to the server with
+# pushScripts.js.
+#
+# Branch → environment:
+#   main    → production   DOMAIN, WORKER_NAME, R2_BUCKET_NAME (repo Variables)
+#   staging → staging      staging.<DOMAIN>, <WORKER_NAME>-staging, <R2_BUCKET_NAME>-staging
+#                          (staging R2 bucket is auto-created on the first run)
+#
+# Required repository settings (Settings → Secrets and variables → Actions);
+# see .github/deploy.env.example for a fill-in checklist:
+#
+#   Variables — ownership values, same names as in server/.env (the .env file
+#   itself is gitignored, so CI gets them from here; real env vars override .env):
+#     DOMAIN          e.g. example.com          (staging = dev.DOMAIN)
+#     WORKER_NAME     e.g. zscripts             (staging = <WORKER_NAME>-dev)
+#     R2_BUCKET_NAME  e.g. zscripts             (staging = <R2_BUCKET_NAME>-dev)
+#
+#   Secrets:
+#     CLOUDFLARE_API_TOKEN   API token — Workers Scripts:Edit, plus R2 (Edit +
+#                            bucket creation for the staging bucket) and
+#                            DNS:Edit on the zone (for the custom domains)
+#     CLOUDFLARE_ACCOUNT_ID  Cloudflare account id
+#     API_KEY                API key for authenticated PUTs (same value as
+#                            API_KEY in server/.env)
+
+on:
+  push:
+    branches: [main, staging]
+    paths:
+      - 'server/**'
+      - 'scripts/**'
+      - 'pushScripts.js'
+      - 'package.json'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+# Never run two deploys of the same environment at once; queue instead of
+# cancelling a running deploy. Prod and staging have separate queues.
+concurrency:
+  group: deploy-${{ github.ref_name == 'main' && 'prod' || 'staging' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-and-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Ownership values (production): environment wins over server/.env
+      # (absent in CI). Staging values are derived from these in the
+      # "Resolve target" step.
+      DOMAIN: ${{ vars.DOMAIN }}
+      WORKER_NAME: ${{ vars.WORKER_NAME }}
+      R2_BUCKET_NAME: ${{ vars.R2_BUCKET_NAME }}
+      API_KEY: ${{ secrets.API_KEY }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Install server dependencies
+        run: npm ci --prefix server
+
+      # Verification gate: nothing deploys unless the server typechecks, the
+      # route tests pass, and the bash toolkit is shellcheck-clean. (Tests use
+      # Node's built-in runner — no extra dependencies. shellcheck is
+      # preinstalled on ubuntu-latest runners; zsc.sh is gitignored, so the
+      # glob only covers the source files.)
+      - name: Typecheck server
+        run: npm run typecheck --prefix server
+
+      - name: Test server routes
+        run: npm test --prefix server
+
+      - name: Shellcheck toolkit scripts
+        run: shellcheck scripts/cachyos/*.sh scripts/cachyos/functions/*.sh
+
+      - name: Resolve target (prod vs staging)
+        run: |
+          : "${DOMAIN:?DOMAIN variable is not set (Settings → Secrets and variables → Actions)}"
+          : "${WORKER_NAME:?WORKER_NAME variable is not set}"
+          : "${R2_BUCKET_NAME:?R2_BUCKET_NAME variable is not set}"
+          if [ "$GITHUB_REF_NAME" = "main" ]; then
+            target=prod
+            target_domain="$DOMAIN"
+            target_worker="$WORKER_NAME"
+            target_bucket="$R2_BUCKET_NAME"
+          else
+            target=staging
+            target_domain="staging.$DOMAIN"
+            target_worker="${WORKER_NAME}-staging"
+            target_bucket="${R2_BUCKET_NAME}-staging"
+          fi
+          {
+            echo "TARGET=$target"
+            echo "TARGET_DOMAIN=$target_domain"
+            echo "TARGET_WORKER=$target_worker"
+            echo "TARGET_BUCKET=$target_bucket"
+          } >> "$GITHUB_ENV"
+          echo "target: $target ($target_domain, worker $target_worker, bucket $target_bucket)"
+
+      - name: Ensure staging R2 bucket exists
+        if: env.TARGET != 'prod'
+        # Staging writes must never touch production scripts, so it gets its
+        # own bucket, created here on first use. Tolerates "already exists".
+        run: |
+          resp=$(curl -sS -X POST \
+            -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            -H "Content-Type: application/json" \
+            --data "{\"name\":\"$TARGET_BUCKET\"}" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/r2/buckets")
+          if printf '%s' "$resp" | jq -e '.success == true' > /dev/null; then
+            echo "staging bucket $TARGET_BUCKET created"
+          elif printf '%s' "$resp" | jq -e '.errors[].message' | grep -qi 'exist'; then
+            echo "staging bucket $TARGET_BUCKET already exists"
+          else
+            echo "::error::could not ensure staging bucket $TARGET_BUCKET — create it manually (R2 bucket create) or check the API token permissions: $resp"
+            exit 1
+          fi
+
+      - name: Deploy worker
+        env:
+          DOMAIN: ${{ env.TARGET_DOMAIN }}
+          WORKER_NAME: ${{ env.TARGET_WORKER }}
+          R2_BUCKET_NAME: ${{ env.TARGET_BUCKET }}
+        # `cf deploy` requires the API_KEY binding secret to exist at deploy
+        # time, but on the very first deploy the worker does not exist yet, so
+        # `cf workers secrets update` cannot be used. Pass the value with the
+        # version instead, via --secrets-file. JSON (not dotenv) format, so no
+        # $VAR expansion happens; jq escapes the value safely.
+        run: |
+          : "${API_KEY:?API_KEY secret is not set (Settings → Secrets and variables → Actions)}"
+          printf '{"API_KEY":%s}\n' "$(printf '%s' "$API_KEY" | jq -Rs .)" > "$RUNNER_TEMP/secrets.json"
+          npm run deploy --prefix server -- --secrets-file "$RUNNER_TEMP/secrets.json"
+          rm -f "$RUNNER_TEMP/secrets.json"
+
+      - name: Wait for the server to come up
+        # A freshly deployed worker is not serving immediately, and on the very
+        # first deploy the previous version has no /health yet — so poll until
+        # the worker answers 200 on /health (typically ~1 min, max ~3 min).
+        run: |
+          url="https://${TARGET_DOMAIN:?}/health"
+          for attempt in $(seq 1 36); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$url" || true)
+            if [ "$code" = "200" ]; then
+              echo "server is up (attempt ${attempt})"
+              exit 0
+            fi
+            echo "attempt ${attempt}/36: $url -> HTTP ${code:-none}, retry in 5s"
+            sleep 5
+          done
+          echo "::error::server did not come up within ~180s"
+          exit 1
+
+      - name: Push scripts
+        # STAGING_URL / PROD_URL override the derived URLs in pushScripts.js,
+        # so the same push tooling works for both environments.
+        run: |
+          if [ "$TARGET" = "staging" ]; then
+            export STAGING_URL="https://${TARGET_DOMAIN:?}"
+            npm run push:staging
+          else
+            export PROD_URL="https://${TARGET_DOMAIN:?}"
+            npm run push
+          fi
