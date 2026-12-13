@@ -1,0 +1,20 @@
+{
+  "name": "zscripts",
+  "private": true,
+  "type": "module",
+  "description": "Root tooling for the zscripts repo — pushes scripts/ to the zscripts server",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "push": "node pushScripts.js --target prod",
+    "push:dev": "node pushScripts.js --target dev",
+    "push:staging": "node pushScripts.js --target staging",
+    "push:dry": "node pushScripts.js --target prod --dry-run",
+    "server:dev": "npm run dev --prefix server",
+    "server:dev:host": "npm run dev:host --prefix server",
+    "server:build": "npm run build --prefix server",
+    "server:deploy": "npm run deploy --prefix server",
+    "server:typecheck": "npm run typecheck --prefix server"
+  }
+}
