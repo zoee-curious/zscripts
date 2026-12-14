@@ -89,13 +89,17 @@ install_zsc() {
     return 1
   fi
 
-  # 3. sanity-check the artifact before installing it
-  if ! head -n 1 -- "$tmp" | grep -q '^#!/usr/bin/env bash'; then
+  # 3. sanity-check the artifact before installing it (plain string checks,
+  #    no regex: the compiled artifact always starts with this exact shebang
+  #    line and carries the COMPILED=1 marker as a whole line)
+  if [ "$(head -n 1 -- "$tmp")" != '#!/usr/bin/env bash' ]; then
     printf 'install_zsc: downloaded file is not a bash script — wrong URL?\n' >&2
     rm -f -- "$tmp"
     return 1
   fi
-  if ! grep -q '^COMPILED=1$' "$tmp"; then
+  # -F: fixed string (no regex); -x: the whole line must equal the marker
+  # (same meaning as the old anchored "^COMPILED=1$" pattern).
+  if ! grep -qxF 'COMPILED=1' "$tmp"; then
     printf 'install_zsc: downloaded file lacks the COMPILED=1 marker — has %s/scripts/cachyos/zsc.sh been published?\n' "$base_url" >&2
     rm -f -- "$tmp"
     return 1

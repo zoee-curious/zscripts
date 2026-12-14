@@ -39,6 +39,7 @@ There is no database and no application logic beyond the store: R2 *is* the back
 | Method | Path       | Auth          | Behavior                                                        |
 |--------|------------|---------------|-----------------------------------------------------------------|
 | GET    | `/health`  | none          | `{ "ok": true }` — liveness probe; CI polls this after a deploy. |
+| GET    | `/:os/install` | none (public) | Friendly alias — serves the OS's stored installer (tried in order from an explicit dialect list: `install-zsc.sh` today; a `.ps1` entry gets added with the Windows toolkit — R2 `get()` is exact-key only, no wildcards) with a prologue prepended that defaults `BASE_URL` to **this server's origin** in that dialect's syntax, so `curl -fsSL <domain>/cachyos/install \| bash` installs zsc from the server it curled (no `-L` needed, no `BASE_URL` needed; an explicit `BASE_URL` still wins). OS names must match `[a-z0-9-]+`, else 404; no stored installer → 404. The canonical paths themselves are served untouched. |
 | GET    | `/<path>`  | none (public) | Streams the R2 object stored under key `<path>` (with its saved content-type + etag), or 404. |
 | PUT    | `/<path>`  | `X-API-Key`   | Stores the request body as R2 key `<path>`; content-type header is saved as metadata. 204 on success; 401 without a valid key; 400 for keys that violate the policy below; 413 for oversized declared bodies. |
 
