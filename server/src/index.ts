@@ -22,6 +22,47 @@ function timingSafeEqual(a: string, b: string): boolean {
 // fresh worker version is actually serving. Registered before the catch-all.
 app.get('/health', (c) => c.json({ ok: true }))
 
+// GET /:os/install → friendly alias for the OS toolkit's installer:
+// `curl -fsSL <domain>/cachyos/install | bash` installs zsc on that OS.
+// Serves the canonical R2 key `scripts/<os>/functions/install-zsc.sh` with
+// a small prologue prepended that defaults BASE_URL to THIS server's origin
+// — so the installer downloads zsc.sh from the same server the user curled
+// (dev installs from dev, staging from staging, prod from prod), with no
+// BASE_URL needed on the command line. An explicit BASE_URL still wins.
+// The canonical path itself stays untouched (the "URL path = R2 key"
+// contract for stored content is preserved; injection only on the alias).
+// Registered before the catch-all so it takes precedence.
+const OS_NAME_PATTERN = /^[a-z0-9-]+$/
+const ORIGIN_PATTERN = /^https?:\/\/[A-Za-z0-9.-]+(:[0-9]+)?$/
+
+app.get('/:os/install', async (c) => {
+  const os = c.req.param('os')
+  if (!OS_NAME_PATTERN.test(os)) return c.notFound()
+
+  const object = await c.env.BUCKET.get(`scripts/${os}/functions/install-zsc.sh`)
+  if (object === null) {
+    return c.notFound()
+  }
+
+  // Only inject when the origin looks like a plain http(s)://host[:port] —
+  // the value lands inside a shell double-quoted string, and the Host header
+  // is client-controlled, so anything odd gets no prologue (the script then
+  // falls back to its own BASE_URL resolution).
+  const origin = new URL(c.req.url).origin
+  const prologue = ORIGIN_PATTERN.test(origin)
+    ? `# injected by the server: default download source = this server\n` +
+      `BASE_URL="\${BASE_URL:-${origin}}"\n` +
+      `export BASE_URL\n`
+    : ''
+
+  const headers = new Headers()
+  object.writeHttpMetadata(headers)
+  headers.set('etag', object.httpEtag)
+
+  const text = await new Response(object.body).text()
+  return c.body(prologue + text, { headers })
+})
+
 // GET /<path> → returns the object stored at key `<path>` in R2 (any path, no fixed prefix)
 app.get('/:path{.*}', async (c) => {
   const key = c.req.param('path')

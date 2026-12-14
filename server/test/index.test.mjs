@@ -71,6 +71,43 @@ test('GET /<path> → 404 for a missing key', async () => {
   assert.equal(res.status, 404)
 })
 
+// --- GET /:os/install (friendly installer alias) ----------------------------------
+
+const INSTALL_KEY = 'scripts/cachyos/functions/install-zsc.sh'
+const INSTALL_BODY = '#!/usr/bin/env bash\necho install'
+
+test('GET /:os/install → 200 with the origin-injection prologue + the stored script', async () => {
+  const bucket = createMockBucket(new Map([[INSTALL_KEY, INSTALL_BODY]]))
+  const res = await app.fetch(new Request('https://example.test/cachyos/install'), {
+    BUCKET: bucket,
+    API_KEY,
+  })
+  assert.equal(res.status, 200)
+  assert.equal(res.headers.get('content-type'), 'application/x-sh')
+  const text = await res.text()
+  assert.ok(
+    text.startsWith(
+      '# injected by the server: default download source = this server\n' +
+        'BASE_URL="${BASE_URL:-https://example.test}"\n' +
+        'export BASE_URL\n',
+    ),
+    `expected the origin prologue first, got: ${JSON.stringify(text.slice(0, 120))}`,
+  )
+  assert.ok(text.endsWith(INSTALL_BODY))
+})
+
+test('GET /:os/install → 404 when the OS has no installer script stored', async () => {
+  const res = await call('GET', '/cachyos/install')
+  assert.equal(res.status, 404)
+})
+
+test('GET /:os/install with an invalid OS name → 404', async () => {
+  for (const os of ['CachyOS', '..', 'ca.chy', 'a b']) {
+    const res = await call('GET', `/${os}/install`)
+    assert.equal(res.status, 404, `os "${os}" should be rejected`)
+  }
+})
+
 // --- PUT /<path> (authenticated writes) -------------------------------------------
 
 test('PUT /<path> with valid key → 204 and the object is stored', async () => {
