@@ -451,11 +451,13 @@ EOF
       local editor="${VISUAL:-${EDITOR:-}}"
       if [ -z "$editor" ]; then
         if command -v nano >/dev/null 2>&1; then
-          editor=nano
+          editor='nano'
         elif command -v vi >/dev/null 2>&1; then
-          editor=vi
+          editor='vi'
         else
-          printf 'profile: no editor found — set \$EDITOR (or install nano/vi)\n' >&2
+          # Double quotes so \$EDITOR prints as the literal string $EDITOR
+          # (a backslash-dollar inside single quotes would print the backslash).
+          printf "profile: no editor found — set \$EDITOR (or install nano/vi)\n" >&2
           return 1
         fi
       fi
