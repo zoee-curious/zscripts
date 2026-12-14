@@ -16,9 +16,9 @@ name: deploy
 #
 #   Variables — ownership values, same names as in server/.env (the .env file
 #   itself is gitignored, so CI gets them from here; real env vars override .env):
-#     DOMAIN          e.g. example.com          (staging = dev.DOMAIN)
-#     WORKER_NAME     e.g. zscripts             (staging = <WORKER_NAME>-dev)
-#     R2_BUCKET_NAME  e.g. zscripts             (staging = <R2_BUCKET_NAME>-dev)
+#     DOMAIN          e.g. example.com          (staging = staging.DOMAIN)
+#     WORKER_NAME     e.g. zscripts             (staging = <WORKER_NAME>-staging)
+#     R2_BUCKET_NAME  e.g. zscripts             (staging = <R2_BUCKET_NAME>-staging)
 #
 #   Secrets:
 #     CLOUDFLARE_API_TOKEN   API token — Workers Scripts:Edit, plus R2 (Edit +
