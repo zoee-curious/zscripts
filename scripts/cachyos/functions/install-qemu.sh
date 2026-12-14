@@ -70,9 +70,10 @@ install_qemu() {
 
   # 0. CPU virtualization support: warn, don't fail — QEMU still runs via TCG
   #    emulation (slow), and inside VMs without nested virtualization the
-  #    flags are missing but the setup is still valid.
+  #    flags are missing but the setup is still valid. Two fixed-string
+  #    patterns (-e vmx -e svm), no regex.
   local has_virt=0
-  if grep -qE 'vmx|svm' /proc/cpuinfo 2>/dev/null; then
+  if grep -q -e vmx -e svm /proc/cpuinfo 2>/dev/null; then
     has_virt=1
   fi
   if [ "$has_virt" -eq 0 ]; then
@@ -107,8 +108,17 @@ install_qemu() {
   fi
 
   # 2. load the KVM kernel module if it is not loaded yet (usually automatic;
-  #    failures are non-fatal — the module loads on first use when supported)
-  if ! lsmod 2>/dev/null | grep -q '^kvm'; then
+  #    failures are non-fatal — the module loads on first use when supported).
+  #    `lsmod` lists loaded modules in its first column; look for any module
+  #    name starting with "kvm" (kvm, kvm_intel, kvm_amd) using a plain glob
+  #    prefix match — no regex.
+  local kvm_loaded=0 _module
+  while read -r _module _; do
+    case "$_module" in
+      kvm*) kvm_loaded=1 ;;
+    esac
+  done < <(lsmod 2>/dev/null)
+  if [ "$kvm_loaded" -eq 0 ]; then
     sudo modprobe kvm_intel 2>/dev/null ||
       sudo modprobe kvm_amd 2>/dev/null ||
       printf 'install_qemu: WARNING: could not load the kvm kernel module (see the CPU warning above?)\n' >&2
@@ -117,15 +127,23 @@ install_qemu() {
   # 3. libvirt daemon: newer Arch libvirt ships modular daemons (virtqemud
   #    & friends) instead of the monolithic libvirtd.service — enable whichever
   #    set actually exists on this system.
+  # `_zsc_unit_exists` answers "is this unit listed by systemctl?" by comparing
+  # the FIRST COLUMN of `systemctl list-unit-files` exactly ($1 == unit in
+  # awk) — plain string equality, no regex (the old version built a dynamic
+  # pattern with escaped dots, which is both regex and harder to read).
+  _zsc_unit_exists() {
+    systemctl list-unit-files 2>/dev/null |
+      awk -v unit="$1" '$1 == unit { found = 1 } END { exit !found }'
+  }
   local units=()
-  if systemctl list-unit-files 2>/dev/null | grep -q '^libvirtd\.service'; then
+  if _zsc_unit_exists libvirtd.service; then
     units=(libvirtd.service)
   else
     units=(virtinterfecd.service virtnetworkd.service virtnodedevd.service virtstoraged.service virtqemud.service)
   fi
   local u started=0
   for u in "${units[@]}"; do
-    if systemctl list-unit-files 2>/dev/null | grep -q "^${u//./\\.}"; then
+    if _zsc_unit_exists "$u"; then
       if sudo systemctl enable --now "$u"; then
         started=1
       else
@@ -159,21 +177,29 @@ install_qemu() {
     printf 'install_qemu: IPv4 forwarding already enabled\n'
   fi
   # Always report the firewall verdict — a host firewall is the usual culprit
-  # when NAT guests have L2 connectivity but no internet.
-  if command -v ufw >/dev/null 2>&1 &&
-      sudo ufw status 2>/dev/null | grep -qE '^Status:[[:space:]]+active'; then
-    # Re-adding an existing rule is a no-op ("Skipping adding existing rule").
-    if sudo ufw allow in on virbr0 &&
-        sudo ufw allow out on virbr0 &&
-        sudo ufw route allow in on virbr0 &&
-        sudo ufw route allow out on virbr0 &&
-        sudo ufw reload; then
-      printf 'install_qemu: ufw is active — allowed virbr0 in/out (+route) and reloaded it\n'
-    else
-      printf 'install_qemu: WARNING: could not apply ufw rules for virbr0 — NAT guests may have no internet\n' >&2
-    fi
-  elif command -v ufw >/dev/null 2>&1; then
-    printf 'install_qemu: ufw is installed but not active — nothing to allow\n'
+  # when NAT guests have L2 connectivity but no internet. The "is ufw on?"
+  # check matches the first line of `ufw status` as a plain prefix ("Status:
+  # active") with a case glob — no regex.
+  if command -v ufw >/dev/null 2>&1; then
+    local ufw_first_line
+    ufw_first_line="$(sudo ufw status 2>/dev/null | head -n 1)"
+    case "$ufw_first_line" in
+      "Status: active"*)
+        # Re-adding an existing rule is a no-op ("Skipping adding existing rule").
+        if sudo ufw allow in on virbr0 &&
+            sudo ufw allow out on virbr0 &&
+            sudo ufw route allow in on virbr0 &&
+            sudo ufw route allow out on virbr0 &&
+            sudo ufw reload; then
+          printf 'install_qemu: ufw is active — allowed virbr0 in/out (+route) and reloaded it\n'
+        else
+          printf 'install_qemu: WARNING: could not apply ufw rules for virbr0 — NAT guests may have no internet\n' >&2
+        fi
+        ;;
+      *)
+        printf 'install_qemu: ufw is installed but not active — nothing to allow\n'
+        ;;
+    esac
   elif systemctl is-active --quiet firewalld 2>/dev/null; then
     printf 'install_qemu: firewalld is active — libvirt manages its own zone, nothing to do\n'
   else
@@ -221,7 +247,15 @@ EOF
   local target_user
   target_user="${SUDO_USER:-$(id -un)}"
   if getent group libvirt >/dev/null 2>&1; then
-    if id -nG "$target_user" 2>/dev/null | tr ' ' '\n' | grep -qx libvirt; then
+    # Is the user already a member? Compare each group name for equality in
+    # a plain loop — no grep/regex needed.
+    local grp in_group=0
+    for grp in $(id -nG "$target_user" 2>/dev/null); do
+      if [ "$grp" = "libvirt" ]; then
+        in_group=1
+      fi
+    done
+    if [ "$in_group" -eq 1 ]; then
       printf 'install_qemu: user %s is already in the libvirt group\n' "$target_user"
     elif sudo usermod -aG libvirt "$target_user"; then
       printf 'install_qemu: added %s to the libvirt group — log out and back in for it to take effect\n' "$target_user"

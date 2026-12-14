@@ -17,3 +17,22 @@ there yet.
 - A project prefix is only justified when the variable is read by tooling
   shared across projects, or when an unprefixed name would genuinely clash in
   the same environment.
+
+## Style: minimize regex, prefer human-debuggable code
+
+- Prefer **plain, step-by-step code over regular expressions** — character
+  loops, `indexOf`/`split`/`startsWith`, `case` globs, `awk` string
+  comparisons, `grep -F` fixed strings. Longer is fine when it reads like
+  instructions a human can follow, step through in a debugger, and reason
+  about without regex syntax (user decision, 2026-12-14).
+- Applies across JS/TS and shell. Fixed-string greps (`grep -qxF`,
+  `grep -q -e a -e b`) and `case` patterns are acceptable; regex metacharacters
+  (anchors, alternation, escapes, dynamic patterns) are not — replace them or
+  justify the exception in a comment.
+- When replacing a regex, keep behavior identical and say so: the repo-wide
+  reduction (2026-12-14) was verified against the old implementations (14/14
+  server tests; awk block-delete and trim helpers diff-tested against the old
+  sed on edge cases). The one intentional difference: non-ASCII slug
+  characters in `disk-mount.sh` now map consistently across locales.
+- Comments should explain the *rule* in words ("every character outside
+  [a-z0-9._-] becomes -"), not just restate the code.

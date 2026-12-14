@@ -54,7 +54,29 @@ _disk_mount_fstab_tail() {
 
 # Trim leading/trailing whitespace from $1 (hygiene for typed answers and
 # lsblk/blkid output — some lsblk modes emit stray newlines/padding).
-_disk_mount_trim() { printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
+# Plain loops with a case glob — no sed/regex: walk past the leading
+# whitespace, walk back over the trailing whitespace, keep everything in
+# between (internal whitespace is preserved, same as the old sed). Input is
+# expected to be a single line (a typed answer or one blkid value).
+_disk_mount_trim() {
+  local s="$1" i=0
+  # skip leading whitespace
+  while [ "$i" -lt "${#s}" ]; do
+    case "${s:i:1}" in
+      [[:space:]]) i=$((i + 1)) ;;
+      *) break ;;
+    esac
+  done
+  s="${s:i}"
+  # cut trailing whitespace
+  while [ "${#s}" -gt 0 ]; do
+    case "${s: -1}" in
+      [[:space:]]) s="${s:0:${#s} - 1}" ;;
+      *) break ;;
+    esac
+  done
+  printf '%s' "$s"
+}
 
 # fstab matching rules — ONLY valid lines count: a commented-out entry
 # ("#UUID=…" or "# /mnt/x …") is never a duplicate and never marks a disk
@@ -241,8 +263,19 @@ disk_mount() {
   fi
 
   # 3. mount point (default: /mnt/<label or device name>)
-  local default_mnt slug
-  slug="$(printf '%s' "${label:-${dev#/dev/}}" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9._-]/-/g')"
+  # Default slug: lowercase, and every character outside [a-z0-9._-] becomes
+  # "-" — a character loop with a case glob instead of sed/regex, so the rule
+  # reads directly and can be stepped through.
+  local default_mnt slug i ch lowered
+  lowered="$(printf '%s' "${label:-${dev#/dev/}}" | tr '[:upper:]' '[:lower:]')"
+  slug=""
+  for ((i = 0; i < ${#lowered}; i++)); do
+    ch="${lowered:i:1}"
+    case "$ch" in
+      [a-z0-9._-]) slug+="$ch" ;;
+      *) slug+="-" ;;
+    esac
+  done
   default_mnt="/mnt/$slug"
   local mnt
   read -r -p "disk_mount: mount point [$default_mnt]: " mnt < /dev/tty || return 1

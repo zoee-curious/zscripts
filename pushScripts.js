@@ -44,12 +44,45 @@ const REQUEST_TIMEOUT_MS = 30_000
 // Ownership values (prod domain, API key) come from server/.env — see .env.example.
 const SERVER_ENV_PATH = join(ROOT, 'server', '.env')
 
+// Parses one "NAME=value" line without regex, step by step:
+//   1. find the first "=" (a line without one, or starting with one, is skipped)
+//   2. the name (text before "=", trimmed) must be non-empty and contain only
+//      letters, digits and underscores — first character cannot be a digit
+//   3. the value is everything after "=", trimmed; one matching pair of
+//      surrounding quotes ("..." or '...') is stripped if present
+function parseEnvLine(line) {
+  const eq = line.indexOf('=')
+  if (eq <= 0) return null
+
+  const name = line.slice(0, eq).trim()
+  if (name.length === 0) return null
+  for (let i = 0; i < name.length; i++) {
+    const ch = name[i]
+    const isLetter = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+    const isDigit = ch >= '0' && ch <= '9'
+    const isUnderscore = ch === '_'
+    if (!isLetter && !isUnderscore && !(i > 0 && isDigit)) return null
+  }
+
+  let value = line.slice(eq + 1).trim()
+  if (value.length >= 2) {
+    const first = value[0]
+    const last = value[value.length - 1]
+    const quoted = (first === '"' && last === '"') || (first === "'" && last === "'")
+    if (quoted) value = value.slice(1, -1)
+  }
+
+  return { name, value }
+}
+
 function parseEnvFile(path) {
   const out = {}
   try {
-    for (const line of readFileSync(path, 'utf8').split(/\r?\n/)) {
-      const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line)
-      if (match) out[match[1]] = match[2].trim().replace(/^["']|["']$/g, '')
+    for (const rawLine of readFileSync(path, 'utf8').split('\n')) {
+      // tolerate CRLF line endings
+      const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+      const entry = parseEnvLine(line)
+      if (entry) out[entry.name] = entry.value
     }
   } catch {
     // no file — callers fall back to environment variables or fail clearly
@@ -159,7 +192,7 @@ function collectFiles(osName) {
   if (existsSync(functionsDir)) files.push(...walkFiles(functionsDir))
   // Compiled artifact at the OS dir root (cachyos compile.sh writes zsc.sh).
   for (const entry of readdirSync(osDir, { withFileTypes: true })) {
-    if (entry.isFile() && !entry.name.startsWith('.') && /^zsc\./.test(entry.name)) {
+    if (entry.isFile() && !entry.name.startsWith('.') && entry.name.startsWith('zsc.')) {
       files.push(join(osDir, entry.name))
     }
   }
@@ -184,7 +217,10 @@ function compileOs(osName) {
 
 async function putFile(baseUrl, apiKey, absPath, dryRun) {
   const relKey = relative(ROOT, absPath).split('\\').join('/')
-  const url = `${baseUrl.replace(/\/+$/, '')}/${relKey.split('/').map(encodeURIComponent).join('/')}`
+  // Tolerate a base URL with trailing slashes (plain loop, no regex).
+  let base = baseUrl
+  while (base.endsWith('/')) base = base.slice(0, -1)
+  const url = `${base}/${relKey.split('/').map(encodeURIComponent).join('/')}`
   const contentType = CONTENT_TYPES[extname(absPath).toLowerCase()] ?? 'application/octet-stream'
   const body = readFileSync(absPath)
 

@@ -4,6 +4,36 @@ import { fileURLToPath, URL as NodeURL } from 'node:url'
 import { bindings, defineConfig } from 'cf/config'
 import * as entrypoint from './src/index.ts' with { type: 'cf-worker' }
 
+// Parses one "NAME=value" line without regex, step by step:
+//   1. find the first "=" (a line without one, or starting with one, is skipped)
+//   2. the name (text before "=", trimmed) must be non-empty and contain only
+//      letters, digits and underscores — first character cannot be a digit
+//   3. the value is everything after "=", trimmed; one matching pair of
+//      surrounding quotes ("..." or '...') is stripped if present
+function parseEnvLine(line: string): { name: string; value: string } | null {
+  const eq = line.indexOf('=')
+  if (eq <= 0) return null
+
+  const name = line.slice(0, eq).trim()
+  if (name.length === 0) return null
+  for (let i = 0; i < name.length; i++) {
+    const ch = name[i]
+    const isLetter = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z')
+    const isDigit = ch >= '0' && ch <= '9'
+    if (!isLetter && ch !== '_' && !(i > 0 && isDigit)) return null
+  }
+
+  let value = line.slice(eq + 1).trim()
+  if (value.length >= 2) {
+    const first = value[0]
+    const last = value[value.length - 1]
+    const quoted = (first === '"' && last === '"') || (first === "'" && last === "'")
+    if (quoted) value = value.slice(1, -1)
+  }
+
+  return { name, value }
+}
+
 // Ownership values (domain, worker name, R2 bucket) live in .env — see
 // .env.example. Real environment variables (shell/CI) override the file.
 function loadEnvFile(): Record<string, string> {
@@ -16,12 +46,11 @@ function loadEnvFile(): Record<string, string> {
   } catch {
     return out // missing .env — env() below reports which values are absent
   }
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line)
-    if (!match) continue
-    let value = match[2].trim()
-    if (/^(".*"|'.*')$/.test(value)) value = value.slice(1, -1)
-    out[match[1]] = value
+  for (const rawLine of text.split('\n')) {
+    // tolerate CRLF line endings
+    const line = rawLine.endsWith('\r') ? rawLine.slice(0, -1) : rawLine
+    const entry = parseEnvLine(line)
+    if (entry) out[entry.name] = entry.value
   }
   return out
 }

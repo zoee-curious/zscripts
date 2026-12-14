@@ -48,7 +48,18 @@ _zsc_upsert_block() {
   mkdir -p -- "$(dirname -- "$file")" || return 1
   touch -- "$file" || return 1
   tmp="$(mktemp)" || return 1
-  sed '/^# >>> zsc updaters /,/^# <<< zsc updaters <<<$/d' "$file" > "$tmp" || { rm -f -- "$tmp"; return 1; }
+  # Delete the old managed block: every line from the start-marker line
+  # through the end-marker line (both inclusive). Plain string checks with
+  # awk — no regex; the program reads line by line:
+  #   - a line starting with the start marker switches "skip" on
+  #   - lines are printed only while "skip" is off
+  #   - a line EQUAL to the end marker switches "skip" off (checked after the
+  #     print above, so the end-marker line itself is deleted too)
+  awk -v start_marker='# >>> zsc updaters ' -v end_marker='# <<< zsc updaters <<<' '
+    index($0, start_marker) == 1 { skip = 1 }
+    !skip { print }
+    $0 == end_marker { skip = 0 }
+  ' "$file" > "$tmp" || { rm -f -- "$tmp"; return 1; }
   { cat -- "$tmp"; printf '\n%s\n' "$block"; } > "$file" || { rm -f -- "$tmp"; return 1; }
   rm -f -- "$tmp"
 }
