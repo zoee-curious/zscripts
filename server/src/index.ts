@@ -7,8 +7,24 @@
  * See server/README.md for the full picture.
  */
 import { Hono } from 'hono'
+import type { Context } from 'hono'
 
 const app = new Hono<{ Bindings: Env }>()
+
+// Streams the R2 object stored at `key` (with its saved content-type + etag),
+// or returns null when the key does not exist. Shared by the short-path GET
+// resolution below.
+async function serveObject(
+  c: Context<{ Bindings: Env }>,
+  key: string,
+): Promise<Response | null> {
+  const object = await c.env.BUCKET.get(key)
+  if (object === null) return null
+  const headers = new Headers()
+  object.writeHttpMetadata(headers)
+  headers.set('etag', object.httpEtag)
+  return c.body(object.body, { headers })
+}
 
 // Constant-time string comparison, so response timing can't leak the key.
 function timingSafeEqual(a: string, b: string): boolean {
@@ -118,7 +134,7 @@ app.get('/:os/install', async (c) => {
   // Walk the dialects in order, trying each exact key.
   for (const dialect of INSTALLER_DIALECTS) {
     const object = await c.env.BUCKET.get(
-      `scripts/${os}/functions/install-zsc${dialect.suffix}`,
+      `scripts/${os}/functions/install/zsc${dialect.suffix}`,
     )
     if (object === null) continue
 
@@ -140,19 +156,35 @@ app.get('/:os/install', async (c) => {
   return c.notFound()
 })
 
-// GET /<path> → returns the object stored at key `<path>` in R2 (any path, no fixed prefix)
+// GET /<path> → returns a stored script, resolved from two spellings:
+//   - canonical: the key is the URL path exactly (`scripts/cachyos/zsc.sh`)
+//   - short:     without the `scripts/` prefix, `<os>/<rest>` resolves to
+//                `scripts/<os>/<rest>` first (directly under the OS dir —
+//                e.g. the compiled `zsc.sh`), then `scripts/<os>/functions/<rest>`
+//                (the command files); first hit wins, miss → 404.
+// So `<domain>/cachyos/install/zsc.sh` serves the same object as
+// `<domain>/scripts/cachyos/functions/install/zsc.sh`. Reads are public by
+// design; writes always use canonical keys (see PUT). Plain string handling,
+// no regex.
 app.get('/:path{.*}', async (c) => {
-  const key = c.req.param('path')
-  const object = await c.env.BUCKET.get(key)
-  if (object === null) {
-    return c.notFound()
+  const path = c.req.param('path')
+
+  // Canonical spelling: key = path exactly.
+  if (path.startsWith('scripts/')) {
+    const res = await serveObject(c, path)
+    return res ?? c.notFound()
   }
 
-  const headers = new Headers()
-  object.writeHttpMetadata(headers)
-  headers.set('etag', object.httpEtag)
+  // Short spelling: split off the OS name (first segment) and the rest.
+  const slash = path.indexOf('/')
+  if (slash <= 0) return c.notFound() // no os/rest boundary (e.g. "/cachyos")
+  const os = path.slice(0, slash)
+  const rest = path.slice(slash + 1)
 
-  return c.body(object.body, { headers })
+  const direct = await serveObject(c, `scripts/${os}/${rest}`)
+  if (direct) return direct
+  const inFunctions = await serveObject(c, `scripts/${os}/functions/${rest}`)
+  return inFunctions ?? c.notFound()
 })
 
 // Key policy for writes: keys double as public URLs, so they must stay

@@ -3,12 +3,13 @@
 # main.sh — CLI entrypoint / dispatcher for zsc.
 #
 # compile.sh places this file's contents at the BOTTOM of zsc.sh, after
-# start.sh and all functions/*.sh. Running `zsc install update` then finds
-# install_update() (defined by functions/install-update.sh) and calls it
-# with any remaining arguments.
+# start.sh and all files under functions/. Running `zsc install update`
+# then finds install_update() (defined by functions/install/update.sh) and
+# calls it with any remaining arguments.
 #
-# In development (not compiled) this file also sources functions/*.sh by
-# itself, so `./main.sh install update` works from a checkout.
+# In development (not compiled) this file also sources the files under
+# functions/ (recursively) by itself, so `./main.sh install update` works
+# from a checkout.
 
 # --- load globals + functions when not compiled --------------------------------
 if [ -z "${LOADED:-}" ]; then
@@ -19,10 +20,12 @@ if [ -z "${LOADED:-}" ]; then
   if [ -z "${COMPILED:-}" ]; then
     # development mode: load every command script so the dispatcher can
     # find its functions. Sourcing keeps each file's standalone entry quiet.
-    for _fn in "$_root"/functions/*.sh; do
+    # Command files may live in subfolders (one folder per command group),
+    # so collect them recursively, sorted by path for a deterministic order.
+    while IFS= read -r _fn; do
       # shellcheck source=/dev/null
-      [ -f "$_fn" ] && . "$_fn"
-    done
+      . "$_fn"
+    done < <(find "$_root/functions" -name '*.sh' -type f | sort)
     unset _fn
   fi
   unset _root
@@ -47,9 +50,10 @@ EOF
   fi
   cat <<EOF
 
-A command's words come from its file name in functions/
-("-" and spaces both work as word separators):
-  functions/install-update.sh  →  zsc install update
+A command's words come from its file path in functions/
+("/" separates words — one folder per command group; "-" and spaces
+also work inside a segment):
+  functions/install/update.sh  →  zsc install update
 EOF
 }
 

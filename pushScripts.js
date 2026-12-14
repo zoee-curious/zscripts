@@ -20,8 +20,9 @@
  *   1. For each selected OS dir, runs its compile script (compile.sh) when
  *      present, producing the distributable (cachyos -> zsc.sh). A dir with
  *      only compile.ps1 is warned about on non-Windows machines.
- *   2. Uploads every file under scripts/<os>/functions/ plus the compiled
- *      artifact scripts/<os>/zsc.* via PUT, keyed by repo-relative path
+ *   2. Uploads every file under scripts/<os>/functions/ and
+ *      scripts/<os>/profiles/ plus the compiled artifact scripts/<os>/zsc.*
+ *      via PUT, keyed by repo-relative path
  *      (e.g. scripts/cachyos/zsc.sh), sending the X-API-Key header.
  *
  * Environment (ownership values come from server/.env — see server/.env.example;
@@ -110,6 +111,7 @@ const CONTENT_TYPES = {
   '.sh': 'application/x-sh',
   '.bash': 'application/x-sh',
   '.zsh': 'application/x-sh',
+  '.fish': 'text/plain; charset=utf-8',
   '.ps1': 'text/plain; charset=utf-8',
   '.json': 'application/json',
   '.md': 'text/markdown; charset=utf-8',
@@ -190,6 +192,10 @@ function collectFiles(osName) {
   const files = []
   const functionsDir = join(osDir, 'functions')
   if (existsSync(functionsDir)) files.push(...walkFiles(functionsDir))
+  // Catalog profiles shipped to the server: scripts/<os>/profiles/ (e.g.
+  // updaters.sh + updaters.fish — installed by `zsc profile install <name>`).
+  const profilesDir = join(osDir, 'profiles')
+  if (existsSync(profilesDir)) files.push(...walkFiles(profilesDir))
   // Compiled artifact at the OS dir root (cachyos compile.sh writes zsc.sh).
   for (const entry of readdirSync(osDir, { withFileTypes: true })) {
     if (entry.isFile() && !entry.name.startsWith('.') && entry.name.startsWith('zsc.')) {

@@ -75,7 +75,8 @@ jobs:
       # route tests pass, and the bash toolkit is shellcheck-clean. (Tests use
       # Node's built-in runner — no extra dependencies. shellcheck is
       # preinstalled on ubuntu-latest runners; zsc.sh is gitignored, so the
-      # glob only covers the source files.)
+      # glob only covers the source files — including the command-group
+      # subfolders under functions/.)
       - name: Typecheck server
         run: npm run typecheck --prefix server
 
@@ -83,7 +84,7 @@ jobs:
         run: npm test --prefix server
 
       - name: Shellcheck toolkit scripts
-        run: shellcheck scripts/cachyos/*.sh scripts/cachyos/functions/*.sh
+        run: shellcheck scripts/cachyos/*.sh scripts/cachyos/functions/*.sh scripts/cachyos/functions/*/*.sh scripts/cachyos/profiles/*.sh
 
       - name: Resolve target (prod vs staging)
         run: |

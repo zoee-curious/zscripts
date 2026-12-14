@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# install-zsc.sh — install (or reinstall/update) the zsc toolkit itself.
+# install/zsc.sh — install (or reinstall/update) the zsc toolkit itself.
 #
 # What it does:
 #   1. resolves the source base URL (see below)
@@ -22,9 +22,9 @@
 #
 # Run modes:
 #   standalone (from a checkout):
-#       ./install-zsc.sh [args...]
+#       ./functions/install/zsc.sh [args...]
 #   standalone (remote):
-#       curl -fsSL https://sc.zoee.fun/scripts/cachyos/functions/install-zsc.sh | bash -s -- [args...]
+#       curl -fsSL https://sc.zoee.fun/scripts/cachyos/functions/install/zsc.sh | bash -s -- [args...]
 #   compiled (after ./compile.sh produced zsc.sh):
 #       zsc install zsc
 #
@@ -33,9 +33,9 @@
 # --- load globals when standalone (no-op inside compiled zsc.sh) --------------
 if [ -z "${LOADED:-}" ]; then
   _dir="$(dirname -- "${BASH_SOURCE[0]:-$0}")"
-  if [ -f "$_dir/../start.sh" ]; then
+  if [ -f "$_dir/../../start.sh" ]; then
     # shellcheck source=/dev/null
-    . "$_dir/../start.sh"
+    . "$_dir/../../start.sh"
   fi
   unset _dir
 fi
@@ -132,7 +132,7 @@ install_zsc() {
 
 # --- register for `zsc help` (only when globals are loaded) --------------------
 if [ -n "${LOADED:-}" ]; then
-  COMMANDS+=("install-zsc")
+  COMMANDS+=("install zsc")
 fi
 
 # --- standalone entry -----------------------------------------------------------

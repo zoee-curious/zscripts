@@ -26,8 +26,12 @@ scripts/windows/
 │                    # functions/*.ps1 written here when the first command
 │                    # lands (cachyos' .rules/FUNCTIONS.md is the model)
 └── functions/
-    └── <name>.ps1   # one file = one command; same 3-run-mode contract
-                     # (standalone / remote download / compiled) as cachyos
+    └── <group>/<name>.ps1   # one file = one command; same 3-run-mode contract
+                             # (standalone / remote download / compiled) as cachyos.
+                             # Follows the cachyos path convention: the path relative
+                             # to functions/ defines the command words ("/" separates
+                             # them), so groups like install/ or disk/ map to
+                             # `zsc install <name>` / `zsc disk <name>`.
 ```
 
 Decisions to make before the first command (deliberately not decided here):

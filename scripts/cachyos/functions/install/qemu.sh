@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# install-qemu.sh — set up QEMU/KVM virtualization from scratch on CachyOS/Arch.
+# install/qemu.sh — set up QEMU/KVM virtualization from scratch on CachyOS/Arch.
 #
 # What it does (asks for the sudo password once, up front; the timestamp is
 # kept alive for the whole run — see .rules/FUNCTIONS.md "Sudo rules"):
@@ -35,24 +35,24 @@
 # internet after firewall changes, the manual fallback is restarting the
 # default network: sudo virsh net-destroy default && sudo virsh net-start default.
 #
-# Convention: one file per command. The function name is the file name with
-# ".sh" removed and "-" replaced by "_":  install-qemu.sh → install_qemu()
+# Convention: one file per command. The function name is the file path
+# relative to functions/ with the words joined by "_":  functions/install/qemu.sh → install_qemu()
 #
 # Run modes:
 #   standalone (from a checkout):
-#       ./install-qemu.sh [args...]
+#       ./functions/install/qemu.sh [args...]
 #   standalone (remote):
-#       curl -fsSL https://<DOMAIN>/scripts/cachyos/functions/install-qemu.sh | bash -s -- [args...]
+#       curl -fsSL https://<DOMAIN>/scripts/cachyos/functions/install/qemu.sh | bash -s -- [args...]
 #   compiled (after ./compile.sh produced zsc.sh):
 #       zsc install qemu
 
 # --- load globals when standalone (no-op inside compiled zsc.sh) --------------
 if [ -z "${LOADED:-}" ]; then
   _dir="$(dirname -- "${BASH_SOURCE[0]:-$0}")"
-  # start.sh lives one level up, in the cachyos/ folder
-  if [ -f "$_dir/../start.sh" ]; then
+  # start.sh lives two levels up, in the cachyos/ folder
+  if [ -f "$_dir/../../start.sh" ]; then
     # shellcheck source=/dev/null
-    . "$_dir/../start.sh"
+    . "$_dir/../../start.sh"
   fi
   unset _dir
 fi
@@ -286,7 +286,7 @@ EOF
 
 # --- register for `zsc help` (only when globals are loaded) --------------------
 if [ -n "${LOADED:-}" ]; then
-  COMMANDS+=("install-qemu")
+  COMMANDS+=("install qemu")
 fi
 
 # --- standalone entry -----------------------------------------------------------

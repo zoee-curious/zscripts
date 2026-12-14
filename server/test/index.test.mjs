@@ -71,9 +71,61 @@ test('GET /<path> → 404 for a missing key', async () => {
   assert.equal(res.status, 404)
 })
 
+// --- GET /<os>/<path> short form (no "scripts/" prefix) --------------------------
+
+test('short form → serves the canonical key under scripts/', async () => {
+  const bucket = createMockBucket(
+    new Map([['scripts/cachyos/zsc.sh', '#!/usr/bin/env bash\necho hi']]),
+  )
+  const res = await app.fetch(
+    new Request('https://example.test/cachyos/zsc.sh'),
+    { BUCKET: bucket, API_KEY },
+  )
+  assert.equal(res.status, 200)
+  assert.equal(await res.text(), '#!/usr/bin/env bash\necho hi')
+})
+
+test('short form → falls through to the functions dir', async () => {
+  const bucket = createMockBucket(
+    new Map([['scripts/cachyos/functions/profile.sh', 'profile body']]),
+  )
+  const res = await app.fetch(
+    new Request('https://example.test/cachyos/profile.sh'),
+    { BUCKET: bucket, API_KEY },
+  )
+  assert.equal(res.status, 200)
+  assert.equal(await res.text(), 'profile body')
+})
+
+test('short form priority → the key directly under the OS dir wins', async () => {
+  const bucket = createMockBucket(
+    new Map([
+      ['scripts/cachyos/x.sh', 'direct'],
+      ['scripts/cachyos/functions/x.sh', 'in functions'],
+    ]),
+  )
+  const res = await app.fetch(
+    new Request('https://example.test/cachyos/x.sh'),
+    { BUCKET: bucket, API_KEY },
+  )
+  assert.equal(res.status, 200)
+  assert.equal(await res.text(), 'direct')
+})
+
+test('short form → 404 when neither candidate exists (or no os/rest boundary)', async () => {
+  const bucket = createMockBucket()
+  for (const p of ['/cachyos/nope.sh', '/cachyos', '/cachyos/']) {
+    const res = await app.fetch(
+      new Request(`https://example.test${p}`),
+      { BUCKET: bucket, API_KEY },
+    )
+    assert.equal(res.status, 404, `${p} should 404`)
+  }
+})
+
 // --- GET /:os/install (friendly installer alias) ----------------------------------
 
-const INSTALL_KEY = 'scripts/cachyos/functions/install-zsc.sh'
+const INSTALL_KEY = 'scripts/cachyos/functions/install/zsc.sh'
 const INSTALL_BODY = '#!/usr/bin/env bash\necho install'
 
 test('GET /:os/install → 200 with the origin-injection prologue + the stored script', async () => {

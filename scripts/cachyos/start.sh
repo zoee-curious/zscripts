@@ -42,9 +42,9 @@ if [ -z "${LOADED:-}" ]; then
     RED="" GREEN="" YELLOW="" BLUE="" BOLD="" RESET=""
   fi
 
-  # command registry — each function script appends its command word here,
-  # e.g. functions/install-update.sh appends "install-update".
-  # Used by `zsc help` to list available commands.
+  # command registry — each function script appends its command words here,
+  # in the space-separated form the user types, e.g. functions/install/update.sh
+  # appends "install update". Used by `zsc help` to list available commands.
   COMMANDS=()
 fi
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# disk-mount.sh — interactively mount a partition and register it in fstab.
+# disk/mount.sh — interactively mount a partition and register it in fstab.
 #
 # What it does:
 #   1. lists every disk with its partitions indented underneath and a
@@ -21,9 +21,9 @@
 #
 # Run modes:
 #   standalone (from a checkout):
-#       ./disk-mount.sh [args...]
+#       ./functions/disk/mount.sh [args...]
 #   standalone (remote):
-#       curl -fsSL https://sc.zoee.fun/scripts/cachyos/functions/disk-mount.sh | bash -s -- [args...]
+#       curl -fsSL https://sc.zoee.fun/scripts/cachyos/functions/disk/mount.sh | bash -s -- [args...]
 #   compiled (after ./compile.sh produced zsc.sh):
 #       zsc disk mount
 #
@@ -32,9 +32,9 @@
 # --- load globals when standalone (no-op inside compiled zsc.sh) --------------
 if [ -z "${LOADED:-}" ]; then
   _dir="$(dirname -- "${BASH_SOURCE[0]:-$0}")"
-  if [ -f "$_dir/../start.sh" ]; then
+  if [ -f "$_dir/../../start.sh" ]; then
     # shellcheck source=/dev/null
-    . "$_dir/../start.sh"
+    . "$_dir/../../start.sh"
   fi
   unset _dir
 fi
@@ -424,7 +424,7 @@ disk_mount() {
 
 # --- register for `zsc help` (only when globals are loaded) --------------------
 if [ -n "${LOADED:-}" ]; then
-  COMMANDS+=("disk-mount")
+  COMMANDS+=("disk mount")
 fi
 
 # --- standalone entry -----------------------------------------------------------

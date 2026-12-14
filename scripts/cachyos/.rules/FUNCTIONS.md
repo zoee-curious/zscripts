@@ -1,13 +1,14 @@
 # FUNCTIONS — writing command files in `functions/`
 
-Every file in `functions/` is a **command** of the `zsc` toolkit and must work
-in **all three run modes**:
+Every file under `functions/` (including subfolders — one folder per command
+group) is a **command** of the `zsc` toolkit and must work in **all three run
+modes**:
 
 | mode | how it runs | what it may rely on |
 | --- | --- | --- |
-| standalone | `./functions/<name>.sh [args...]` | this file only (+ `start.sh` one level up, when present) |
-| remote | `curl -fsSL https://<DOMAIN>/scripts/cachyos/functions/<name>.sh \| bash -s -- [args...]` | **this file alone** — nothing else is fetched |
-| compiled | `./compile.sh` merges everything into `zsc.sh`, then `zsc <words> [args...]` | whatever `compile.sh` puts above it (`start.sh` first, then other `functions/*.sh` in sorted order) |
+| standalone | `./functions/<group>/<name>.sh [args...]` | this file only (+ `start.sh` two levels up, when present) |
+| remote | `curl -fsSL https://<DOMAIN>/scripts/cachyos/functions/<group>/<name>.sh \| bash -s -- [args...]` | **this file alone** — nothing else is fetched |
+| compiled | `./compile.sh` merges everything into `zsc.sh`, then `zsc <words> [args...]` | whatever `compile.sh` puts above it (`start.sh` first, then the other command files, sorted by path) |
 
 The remote mode is the binding constraint: **the function body must never
 depend on `start.sh` helpers or globals** (`log`, `info`, `warn`, `error`,
@@ -15,25 +16,31 @@ depend on `start.sh` helpers or globals** (`log`, `info`, `warn`, `error`,
 
 ## Naming
 
-- File name `functions/<name>.sh` defines the command words: `-` and spaces
-  both separate words (`install-update.sh` → `zsc install update`).
-- The function name is the file name with `.sh` removed and `-`/spaces
-  replaced by `_`: `install-update.sh` → `install_update()`.
-- `compile.sh` sorts `functions/*.sh` by name and concatenates them; keep
-  files independent so order never matters.
+- The file path relative to `functions/` defines the command words: `/`
+  separates words (subfolder = command group: `functions/install/update.sh`
+  → `zsc install update`); inside one segment, `-` and spaces also separate
+  words. A single-word command lives directly in `functions/`
+  (`profile.sh` → `zsc profile`).
+- The function name is the command words joined with `_`:
+  `functions/install/update.sh` → `install_update()`; `functions/disk/mount.sh`
+  → `disk_mount()`.
+- `compile.sh` collects `functions/**/*.sh` sorted by path and concatenates
+  them; keep files independent so order never matters.
 
 ## Required file structure (five sections)
 
 1. **Shebang + header comment** — what the command does and the run modes.
-2. **Load guard** — source `../start.sh` when running standalone from a
-   checkout (no-op inside compiled `zsc.sh`, where `LOADED` is already set):
+2. **Load guard** — source `start.sh` when running standalone from a
+   checkout (no-op inside compiled `zsc.sh`, where `LOADED` is already set).
+   Group files (inside `functions/<group>/`) look two levels up; a
+   single-word command directly in `functions/` looks one level up:
 
    ```bash
    if [ -z "${LOADED:-}" ]; then
      _dir="$(dirname -- "${BASH_SOURCE[0]:-$0}")"
-     if [ -f "$_dir/../start.sh" ]; then
+     if [ -f "$_dir/../../start.sh" ]; then
        # shellcheck source=/dev/null
-       . "$_dir/../start.sh"
+       . "$_dir/../../start.sh"
      fi
      unset _dir
    fi
@@ -42,12 +49,13 @@ depend on `start.sh` helpers or globals** (`log`, `info`, `warn`, `error`,
 3. **The function** — the command body. Self-contained (see above). It
    receives its arguments as `"$@"` and signals failure with `return 1`
    (never a top-level `exit` — see rules below).
-4. **Registration** — append the command word for `zsc help`, only when the
-   shared globals exist (compiled/dev mode):
+4. **Registration** — append the command words for `zsc help`, in the
+   space-separated form the user types (e.g. `"install update"`), only when
+   the shared globals exist (compiled/dev mode):
 
    ```bash
    if [ -n "${LOADED:-}" ]; then
-     COMMANDS+=("<name>")
+     COMMANDS+=("<group> <name>")
    fi
    ```
 
@@ -80,8 +88,8 @@ depend on `start.sh` helpers or globals** (`log`, `info`, `warn`, `error`,
   clear message, so the command degrades gracefully on systems where the tool
   is missing (see `install_update()` for the pattern).
 - **Idempotent side effects.** Commands may be run repeatedly; prefer managed
-  blocks/markers over appending duplicates (see `_zsc_upsert_block()` in
-  `install-update.sh`).
+  blocks/markers over appending duplicates (awk upsert pattern:
+  `_zsc_profile_upsert_block()` in `profile.sh`).
 - Keep the file readable standalone: the header comment documents what the
   command does and its run modes.
 
@@ -127,44 +135,35 @@ depend on `start.sh` helpers or globals** (`log`, `info`, `warn`, `error`,
   and a bare `wait` on a killed job returns 143, which aborts callers
   running under `set -e`.
 
-## Shell helper rules — install for bash, fish, AND zsh
+## Shell helper rules — helpers live in profiles, not commands
 
-- A command that adds shell aliases/functions must install them for **all
-  three shells — bash, fish, and zsh — whenever each is present** on the
-  system (`command -v <shell>`); skip missing shells silently (no error).
-- Persist each installation in that shell's own config, as an idempotent
-  marked block (see `_zsc_upsert_block()` in `install-update.sh`):
-  - bash → `~/.bashrc`
-  - zsh → `~/.zshrc`
-  - fish → `${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/zsc-updaters.fish`
-- **Current session**: a command run via `./file.sh`, `zsc …`, or
-  `curl | bash` is a **child process** — it cannot inject functions into the
-  parent shell, so helpers cannot appear in the running session by magic.
-  New shells pick them up automatically. To make them usable **immediately**,
-  the command must print the exact `source` command for every shell it
-  installed for, e.g.:
-
-  ```text
-  install_update: helper commands (pacs, yays, parus) installed for bash (~/.bashrc), zsh (~/.zshrc), fish (…)
-  install_update: new shells get them automatically; to use them in THIS session, run:
-  install_update:   source ~/.bashrc
-  install_update:   source ~/.config/fish/conf.d/zsc-updaters.fish
-  ```
-
-  (`source` on the config file defines the functions in the current session —
-  that is the only way without restarting the shell.)
+- Commands must **not** write shell aliases/functions into the user's rc
+  files. The old `install update` behavior moved to the profile catalog:
+  shell config changes belong to the profile mechanism — `zsc profile
+  create|install|edit|list` (see `profile.sh`).
+- If a future command genuinely needs to persist something in shell config,
+  follow the profile pattern (reference: `_zsc_profile_register()` /
+  `_zsc_profile_upsert_block()` in `profile.sh`):
+  - idempotent **marked blocks** (awk delete-old + append-new), never plain
+    appends;
+  - install for **every shell present** — bash (`~/.bashrc`), zsh
+    (`~/.zshrc`), fish (`${XDG_CONFIG_HOME:-$HOME/.config}/fish/conf.d/…`);
+    skip missing shells silently;
+  - the command runs as a **child process** — it cannot inject into the
+    running shell, so print the exact `source` command for every file it
+    wrote, for use in the current session.
 
 ## Checklist for a new command
 
-- [ ] `functions/<name>.sh` created; function `<name_with_underscores>()` defined
+- [ ] `functions/<group>/<name>.sh` created; function `<words_joined_with_underscores>()` defined
 - [ ] body uses no start.sh helpers/globals; failures use `return 1`
 - [ ] uses sudo? authenticates once up front with `sudo -v` (keep-alive for
       long runs, see "Sudo rules"); no mid-work password prompts
-- [ ] installs shell helpers? every detected shell (bash/fish/zsh) gets a
-      persistent marked block, and the output prints the `source` commands
-      for immediate use (see "Shell helper rules")
-- [ ] load guard + `COMMANDS+=` registration + standalone entry present (copy from template)
-- [ ] `./functions/<name>.sh help`-style smoke test passes (standalone)
+- [ ] no shell-config writes (aliases/functions belong in profiles — see
+      "Shell helper rules")
+- [ ] load guard + `COMMANDS+=` registration (space-separated words) +
+      standalone entry present (copy from template)
+- [ ] `./functions/<group>/<name>.sh help`-style smoke test passes (standalone)
 - [ ] `./main.sh <words>` works (dev mode, dispatcher finds the function)
 - [ ] `./compile.sh && ./zsc.sh <words>` works (compiled)
 - [ ] file parses under `bash -n` (and shellcheck, if available)
@@ -176,21 +175,21 @@ Copy this skeleton, then fill in the function:
 ```bash
 #!/usr/bin/env bash
 #
-# <name>.sh — <one-line description of the command>.
+# <group>/<name>.sh — <one-line description of the command>.
 #
 # Run modes:
-#   ./functions/<name>.sh [args...]
-#   curl -fsSL https://<DOMAIN>/scripts/cachyos/functions/<name>.sh | bash -s -- [args...]
-#   zsc <words> [args...]        (after ./compile.sh)
+#   ./functions/<group>/<name>.sh [args...]
+#   curl -fsSL https://<DOMAIN>/scripts/cachyos/functions/<group>/<name>.sh | bash -s -- [args...]
+#   zsc <group> <name> [args...]        (after ./compile.sh)
 #
 # The body must work with plain bash only (remote mode has no start.sh).
 
 # --- load globals when standalone (no-op inside compiled zsc.sh) --------------
 if [ -z "${LOADED:-}" ]; then
   _dir="$(dirname -- "${BASH_SOURCE[0]:-$0}")"
-  if [ -f "$_dir/../start.sh" ]; then
+  if [ -f "$_dir/../../start.sh" ]; then
     # shellcheck source=/dev/null
-    . "$_dir/../start.sh"
+    . "$_dir/../../start.sh"
   fi
   unset _dir
 fi
@@ -205,7 +204,7 @@ fi
 
 # --- register for `zsc help` (only when globals are loaded) --------------------
 if [ -n "${LOADED:-}" ]; then
-  COMMANDS+=("<name>")
+  COMMANDS+=("<group> <name>")   # space-separated words, as typed: "install update"
 fi
 
 # --- standalone entry -----------------------------------------------------------
@@ -214,4 +213,4 @@ if [ -z "${COMPILED:-}" ] && ! (return 0 2>/dev/null); then
 fi
 ```
 
-Reference implementation: `functions/install-update.sh`.
+Reference implementation: `functions/install/update.sh`.

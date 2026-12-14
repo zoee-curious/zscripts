@@ -33,6 +33,7 @@ there yet.
   reduction (2026-12-14) was verified against the old implementations (14/14
   server tests; awk block-delete and trim helpers diff-tested against the old
   sed on edge cases). The one intentional difference: non-ASCII slug
-  characters in `disk-mount.sh` now map consistently across locales.
+  characters in `disk/mount.sh` (then `disk-mount.sh`) now map consistently
+  across locales.
 - Comments should explain the *rule* in words ("every character outside
   [a-z0-9._-] becomes -"), not just restate the code.
