@@ -241,3 +241,82 @@ test('PUT with a declared Content-Length over the cap → 413', async () => {
   assert.equal(res.status, 413)
   assert.equal(bucket.objects.size, 0)
 })
+// --- GET /relay/strata-app/:name -------------------------------------------------
+
+// Swap the global fetch for the duration of one test. The relay route is the
+// only consumer, and the tests must never touch the network.
+async function withFakeFetch(fake, fn) {
+  const original = globalThis.fetch
+  globalThis.fetch = fake
+  try {
+    return await fn()
+  } finally {
+    globalThis.fetch = original
+  }
+}
+
+test('relay: valid AppImage name streams the upstream body with immutable cache headers', async () => {
+  let seenUrl = null
+  await withFakeFetch(async (url) => {
+    seenUrl = String(url)
+    return new Response('BINARY-BYTES', {
+      headers: { 'content-type': 'application/octet-stream', 'content-length': '12' },
+    })
+  }, async () => {
+    const res = await call('GET', '/relay/strata-app/Strata-0.2.31-linux-x86_64.AppImage')
+    assert.equal(res.status, 200)
+    // the upstream is hardcoded — the request can never be pointed elsewhere
+    assert.equal(
+      seenUrl,
+      'https://github.com/Niko1221/Strata/releases/latest/download/Strata-0.2.31-linux-x86_64.AppImage',
+    )
+    assert.equal(res.headers.get('cache-control'), 'public, max-age=31536000, immutable')
+    assert.equal(res.headers.get('content-length'), '12')
+    assert.equal(res.headers.get('content-type'), 'application/octet-stream')
+    assert.equal(await res.text(), 'BINARY-BYTES')
+  })
+})
+
+test('relay: invalid names → 404 without touching the network', async () => {
+  const invalid = [
+    'Strata-0.2.31-linux-aarch64.tar.gz',       // different arch/shape
+    'Strata-0.2.31-linux-x86_64.AppImage.sig',  // signature sibling
+    'Strata--linux-x86_64.AppImage',            // empty version
+    'Strata-.linux-x86_64.AppImage',            // leading dot
+    'Strata-0.2.-linux-x86_64.AppImage',        // trailing dot
+    'Strata-0..2-linux-x86_64.AppImage',        // double dot
+    'Strata-1.0.0rc1-linux-x86_64.AppImage',    // letters in the version
+    'StrataX-0.2.31-linux-x86_64.AppImage',     // wrong prefix
+  ]
+  await withFakeFetch(async () => {
+    throw new Error('fetch must not be called for invalid names')
+  }, async () => {
+    for (const name of invalid) {
+      const res = await call('GET', `/relay/strata-app/${name}`)
+      assert.equal(res.status, 404, `name "${name}" should be rejected`)
+    }
+  })
+})
+
+test('relay: upstream 404 → 404', async () => {
+  await withFakeFetch(async () => new Response('not found', { status: 404 }), async () => {
+    const res = await call('GET', '/relay/strata-app/Strata-9.9.9-linux-x86_64.AppImage')
+    assert.equal(res.status, 404)
+  })
+})
+
+test('relay: upstream 500 → 502', async () => {
+  await withFakeFetch(async () => new Response('boom', { status: 500 }), async () => {
+    const res = await call('GET', '/relay/strata-app/Strata-0.2.31-linux-x86_64.AppImage')
+    assert.equal(res.status, 502)
+  })
+})
+
+test('relay: network failure → 502', async () => {
+  await withFakeFetch(async () => {
+    throw new Error('network down')
+  }, async () => {
+    const res = await call('GET', '/relay/strata-app/Strata-0.2.31-linux-x86_64.AppImage')
+    assert.equal(res.status, 502)
+  })
+})
